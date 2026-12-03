@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import hashlib
 import os
+import queue
 import re
 import socket
 import threading
@@ -20,7 +22,7 @@ except Exception:
     HAS_CV = False
 
 try:
-    from playwright.sync_api import sync_playwright
+    from playwright.async_api import async_playwright
     HAS_PLAYWRIGHT = True
 except Exception:
     HAS_PLAYWRIGHT = False
@@ -47,13 +49,14 @@ HEADERS = {
 }
 
 
+# ==========================================
+# BOT CONTROLLER (ASYNC PLAYWRIGHT + OPENCV)
+# ==========================================
 class GameBotManager:
     def __init__(self):
         self.lock = threading.Lock()
-        self.pw = None
-        self.browser = None
-        self.context = None
-        self.page = None
+        self.cmd_queue = queue.Queue()
+        self.loop_thread = None
         self.current_url = ""
         self.auto_playing = False
         self.prev_gray = None
@@ -61,143 +64,191 @@ class GameBotManager:
         self.last_status = "Bot idle hai. Pehle URL open karo."
         self.last_targets = []
         self.last_screenshot_b64 = ""
+        self._start_worker_if_needed()
 
-    def _ensure_browser(self):
-        if not HAS_PLAYWRIGHT:
-            raise RuntimeError("Playwright available nahi hai is server environment mein.")
-        if self.browser is None:
-            self.pw = sync_playwright().start()
-            self.browser = self.pw.chromium.launch(
-                headless=True,
-                args=[
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--disable-gpu",
-                    "--autoplay-policy=no-user-gesture-required",
-                ],
-            )
-            self.context = self.browser.new_context(
-                viewport={"width": 800, "height": 450},
-                user_agent=HEADERS["User-Agent"],
-            )
-            self.page = self.context.new_page()
+    def _start_worker_if_needed(self):
+        if self.loop_thread is not None and self.loop_thread.is_alive():
+            return
+
+        def _runner():
+            asyncio.run(self._async_bot_loop())
+
+        self.loop_thread = threading.Thread(target=_runner, daemon=True)
+        self.loop_thread.start()
+
+    async def _async_bot_loop(self):
+        pw = None
+        browser = None
+        context = None
+        page = None
+
+        async def ensure_page():
+            nonlocal pw, browser, context, page
+            if not HAS_PLAYWRIGHT:
+                raise RuntimeError("Playwright available nahi hai is server par.")
+            if browser is None:
+                pw = await async_playwright().start()
+                browser = await pw.chromium.launch(
+                    headless=True,
+                    args=[
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-gpu",
+                        "--autoplay-policy=no-user-gesture-required",
+                    ],
+                )
+                context = await browser.new_context(
+                    viewport={"width": 800, "height": 450},
+                    user_agent=HEADERS["User-Agent"],
+                )
+                page = await context.new_page()
+            return page
+
+        async def capture_and_analyze(click_targets: bool = False):
+            pg = await ensure_page()
+            png_bytes = await pg.screenshot(type="png")
+            targets = []
+            b64_img = ""
+
+            if HAS_CV:
+                np_arr = np.frombuffer(png_bytes, np.uint8)
+                img_bgr = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+                gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+
+                if self.prev_gray is not None and self.prev_gray.shape == gray.shape:
+                    diff = cv2.absdiff(self.prev_gray, gray)
+                    blur = cv2.GaussianBlur(diff, (5, 5), 0)
+                    _, thresh = cv2.threshold(blur, 24, 255, cv2.THRESH_BINARY)
+                    dilated = cv2.dilate(thresh, np.ones((5, 5), np.uint8), iterations=2)
+                    contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    h, w = gray.shape
+                    for cnt in contours:
+                        area = cv2.contourArea(cnt)
+                        if 200 <= area <= (w * h * 0.25):
+                            x, y, bw, bh = cv2.boundingRect(cnt)
+                            cx, cy = int(x + bw / 2), int(y + bh / 2)
+                            if 15 < cy < (h - 15):
+                                targets.append({
+                                    "x": cx,
+                                    "y": cy,
+                                    "w": int(bw),
+                                    "h": int(bh),
+                                    "area": int(area),
+                                })
+                    targets.sort(key=lambda t: t["area"], reverse=True)
+                    targets = targets[:6]
+
+                self.prev_gray = gray
+
+                annotated = img_bgr.copy()
+                for idx, t in enumerate(targets, start=1):
+                    x1 = max(0, t["x"] - t["w"] // 2)
+                    y1 = max(0, t["y"] - t["h"] // 2)
+                    x2 = min(annotated.shape[1] - 1, t["x"] + t["w"] // 2)
+                    y2 = min(annotated.shape[0] - 1, t["y"] + t["h"] // 2)
+                    cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 80), 2)
+                    cv2.circle(annotated, (t["x"], t["y"]), 5, (0, 0, 255), -1)
+                    cv2.putText(
+                        annotated,
+                        f"#{idx}",
+                        (x1, max(14, y1 - 5)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45,
+                        (0, 255, 80),
+                        1,
+                    )
+
+                _, enc_png = cv2.imencode(".png", annotated)
+                b64_img = base64.b64encode(enc_png.tobytes()).decode("ascii")
+            else:
+                b64_img = base64.b64encode(png_bytes).decode("ascii")
+
+            if click_targets:
+                for t in targets:
+                    try:
+                        await pg.mouse.click(t["x"], t["y"])
+                        with self.lock:
+                            self.clicks_count += 1
+                    except Exception:
+                        pass
+                with self.lock:
+                    self.last_status = f"Targets detected: {len(targets)} | Total taps: {self.clicks_count}"
+
+            with self.lock:
+                self.last_targets = targets
+                self.last_screenshot_b64 = b64_img
+                return {
+                    "url": pg.url,
+                    "auto_playing": self.auto_playing,
+                    "status": self.last_status,
+                    "clicks_count": self.clicks_count,
+                    "texts": [],
+                    "targets_count": len(targets),
+                    "targets": targets,
+                    "screenshot_b64": b64_img,
+                }
+
+        while True:
+            processed_cmd = False
+            while not self.cmd_queue.empty():
+                processed_cmd = True
+                action, payload, resp_ev, holder = self.cmd_queue.get_nowait()
+                try:
+                    if action == "open":
+                        with self.lock:
+                            self.auto_playing = False
+                            self.prev_gray = None
+                            self.clicks_count = 0
+                            self.current_url = payload
+                        pg = await ensure_page()
+                        await pg.goto(payload, wait_until="domcontentloaded", timeout=25000)
+                        await pg.wait_for_timeout(1200)
+                        with self.lock:
+                            self.last_status = f"Loaded: {pg.url}"
+                        res = await capture_and_analyze(click_targets=False)
+                        holder["data"] = res
+                    elif action == "screenshot":
+                        res = await capture_and_analyze(click_targets=False)
+                        holder["data"] = res
+                except Exception as exc:
+                    holder["error"] = str(exc)
+                finally:
+                    resp_ev.set()
+
+            with self.lock:
+                is_play = self.auto_playing
+
+            if is_play:
+                try:
+                    await capture_and_analyze(click_targets=True)
+                except Exception as exc:
+                    with self.lock:
+                        self.last_status = f"Auto-play error: {exc}"
+                await asyncio.sleep(0.35)
+            elif not processed_cmd:
+                await asyncio.sleep(0.15)
+
+    def _send_and_wait(self, action: str, payload=None, timeout: float = 30.0) -> dict:
+        self._start_worker_if_needed()
+        ev = threading.Event()
+        holder = {}
+        self.cmd_queue.put((action, payload, ev, holder))
+        if not ev.wait(timeout=timeout):
+            raise RuntimeError("Bot worker response timeout ho gaya.")
+        if "error" in holder:
+            raise RuntimeError(holder["error"])
+        return holder["data"]
 
     def open_url(self, url: str) -> dict:
-        with self.lock:
-            self.auto_playing = False
-            self._ensure_browser()
-            self.current_url = url
-            self.prev_gray = None
-            self.clicks_count = 0
-            self.page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            self.page.wait_for_timeout(1200)
-            self.last_status = f"Loaded: {self.page.url}"
-            return self._capture_and_analyze_locked(click_targets=False)
+        return self._send_and_wait("open", url, timeout=30.0)
 
     def refresh_snapshot(self) -> dict:
-        with self.lock:
-            if not self.page:
-                raise RuntimeError("Pehle koi URL open karo.")
-            return self._capture_and_analyze_locked(click_targets=False)
-
-    def _detect_moving_targets(self, gray):
-        targets = []
-        if not HAS_CV or gray is None:
-            return targets
-        if self.prev_gray is None or self.prev_gray.shape != gray.shape:
-            self.prev_gray = gray
-            return targets
-
-        diff = cv2.absdiff(self.prev_gray, gray)
-        self.prev_gray = gray
-        blur = cv2.GaussianBlur(diff, (5, 5), 0)
-        _, thresh = cv2.threshold(blur, 24, 255, cv2.THRESH_BINARY)
-        dilated = cv2.dilate(thresh, np.ones((5, 5), np.uint8), iterations=2)
-        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        h, w = gray.shape
-
-        for cnt in contours:
-            area = cv2.contourArea(cnt)
-            if 200 <= area <= (w * h * 0.25):
-                x, y, bw, bh = cv2.boundingRect(cnt)
-                cx = int(x + bw / 2)
-                cy = int(y + bh / 2)
-                if 15 < cy < (h - 15):
-                    targets.append({"x": cx, "y": cy, "w": int(bw), "h": int(bh), "area": int(area)})
-
-        targets.sort(key=lambda t: t["area"], reverse=True)
-        return targets[:6]
-
-    def _capture_and_analyze_locked(self, click_targets: bool = False) -> dict:
-        png_bytes = self.page.screenshot(type="png")
-        targets = []
-        b64_img = ""
-
-        if HAS_CV:
-            np_arr = np.frombuffer(png_bytes, np.uint8)
-            img_bgr = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-            gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-            targets = self._detect_moving_targets(gray)
-
-            annotated = img_bgr.copy()
-            for idx, t in enumerate(targets, start=1):
-                x1 = max(0, t["x"] - t["w"] // 2)
-                y1 = max(0, t["y"] - t["h"] // 2)
-                x2 = min(annotated.shape[1] - 1, t["x"] + t["w"] // 2)
-                y2 = min(annotated.shape[0] - 1, t["y"] + t["h"] // 2)
-                cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 80), 2)
-                cv2.circle(annotated, (t["x"], t["y"]), 5, (0, 0, 255), -1)
-                cv2.putText(annotated, f"#{idx}", (x1, max(14, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 80), 1)
-
-            _, enc_png = cv2.imencode(".png", annotated)
-            b64_img = base64.b64encode(enc_png.tobytes()).decode("ascii")
-        else:
-            b64_img = base64.b64encode(png_bytes).decode("ascii")
-
-        if click_targets:
-            for t in targets:
-                try:
-                    self.page.mouse.click(t["x"], t["y"])
-                    self.clicks_count += 1
-                except Exception:
-                    pass
-            self.last_status = f"Targets detected: {len(targets)} | Total taps: {self.clicks_count}"
-
-        self.last_targets = targets
-        self.last_screenshot_b64 = b64_img
-
-        return {
-            "url": self.page.url,
-            "auto_playing": self.auto_playing,
-            "status": self.last_status,
-            "clicks_count": self.clicks_count,
-            "texts": [],
-            "targets_count": len(targets),
-            "targets": targets,
-            "screenshot_b64": b64_img,
-        }
+        return self._send_and_wait("screenshot", None, timeout=20.0)
 
     def start_auto_play(self):
         with self.lock:
-            if not self.page:
-                raise RuntimeError("Pehle target game URL open karo.")
-            if self.auto_playing:
-                return
             self.auto_playing = True
             self.last_status = "Auto-Play chalu!"
-
-        def _loop():
-            while True:
-                with self.lock:
-                    if not self.auto_playing or not self.page:
-                        break
-                    try:
-                        self._capture_and_analyze_locked(click_targets=True)
-                    except Exception as exc:
-                        self.last_status = f"Bot loop warning: {exc}"
-                time.sleep(0.35)
-
-        threading.Thread(target=_loop, daemon=True).start()
 
     def stop_auto_play(self):
         with self.lock:
@@ -221,6 +272,9 @@ class GameBotManager:
 bot_manager = GameBotManager()
 
 
+# ==========================================
+# SUBDOMAIN & URL INSPECTOR HELPERS
+# ==========================================
 def clean_domain(raw_domain: str) -> str:
     d = raw_domain.strip().lower()
     d = re.sub(r"^https?://", "", d)
@@ -250,7 +304,12 @@ def normalize_url(raw_url: str) -> str | None:
 def fetch_crtsh(domain: str) -> set[str]:
     found = set()
     try:
-        resp = requests.get("https://crt.sh/", params={"q": f"%.{domain}", "output": "json"}, headers=HEADERS, timeout=15)
+        resp = requests.get(
+            "https://crt.sh/",
+            params={"q": f"%.{domain}", "output": "json"},
+            headers=HEADERS,
+            timeout=15,
+        )
         if resp.status_code == 200:
             for entry in resp.json():
                 for line in (entry.get("name_value") or "").splitlines():
@@ -265,7 +324,12 @@ def fetch_crtsh(domain: str) -> set[str]:
 def fetch_hackertarget(domain: str) -> set[str]:
     found = set()
     try:
-        resp = requests.get("https://api.hackertarget.com/hostsearch/", params={"q": domain}, headers=HEADERS, timeout=12)
+        resp = requests.get(
+            "https://api.hackertarget.com/hostsearch/",
+            params={"q": domain},
+            headers=HEADERS,
+            timeout=12,
+        )
         if resp.status_code == 200 and "error" not in resp.text.lower():
             for line in resp.text.splitlines():
                 parts = line.split(",")
@@ -287,10 +351,25 @@ def resolve_dns(candidate: str) -> tuple[str, str | None]:
 
 def probe_http(sub: str, ip: str | None) -> dict:
     if not ip:
-        return {"domain": sub, "ip": None, "alive": False, "status_code": None, "label": "DNS Not Found", "category": "dead", "url": None}
+        return {
+            "domain": sub,
+            "ip": None,
+            "alive": False,
+            "status_code": None,
+            "label": "DNS Not Found",
+            "category": "dead",
+            "url": None,
+        }
+
     for scheme in ("https", "http"):
         try:
-            resp = requests.get(f"{scheme}://{sub}", headers=HEADERS, timeout=5, allow_redirects=True, verify=False)
+            resp = requests.get(
+                f"{scheme}://{sub}",
+                headers=HEADERS,
+                timeout=5,
+                allow_redirects=True,
+                verify=False,
+            )
             code = resp.status_code
             if 200 <= code < 300:
                 label, cat = f"{code} Working", "ok"
@@ -306,10 +385,28 @@ def probe_http(sub: str, ip: str | None) -> dict:
                 label, cat = f"{code} Server Err", "error"
             else:
                 label, cat = f"HTTP {code}", "other"
-            return {"domain": sub, "ip": ip, "alive": code < 500, "status_code": code, "label": label, "category": cat, "url": resp.url}
+
+            return {
+                "domain": sub,
+                "ip": ip,
+                "alive": code < 500,
+                "status_code": code,
+                "label": label,
+                "category": cat,
+                "url": resp.url,
+            }
         except requests.exceptions.RequestException:
             continue
-    return {"domain": sub, "ip": ip, "alive": False, "status_code": None, "label": "No HTTP / Timeout", "category": "dns_only", "url": None}
+
+    return {
+        "domain": sub,
+        "ip": ip,
+        "alive": False,
+        "status_code": None,
+        "label": "No HTTP / Timeout",
+        "category": "dns_only",
+        "url": None,
+    }
 
 
 def scan_domain_advanced(domain: str) -> list[dict]:
@@ -318,6 +415,7 @@ def scan_domain_advanced(domain: str) -> list[dict]:
     with ThreadPoolExecutor(max_workers=2) as pool:
         for fut in as_completed([pool.submit(fetch_crtsh, domain), pool.submit(fetch_hackertarget, domain)]):
             candidates.update(fut.result())
+
     for word in COMMON_SUBDOMAINS:
         candidates.add(f"{word}.{domain}")
 
@@ -332,7 +430,15 @@ def scan_domain_advanced(domain: str) -> list[dict]:
         for fut in as_completed({pool.submit(probe_http, s, resolved_map[s]): s for s in sorted(resolved_map)}):
             results.append(fut.result())
 
-    priority = {"ok": 1, "redirect": 2, "restricted": 3, "notfound": 4, "error": 5, "dns_only": 6, "dead": 7}
+    priority = {
+        "ok": 1,
+        "redirect": 2,
+        "restricted": 3,
+        "notfound": 4,
+        "error": 5,
+        "dns_only": 6,
+        "dead": 7,
+    }
     results.sort(key=lambda item: (priority.get(item["category"], 9), item["domain"]))
     return results
 
@@ -344,7 +450,12 @@ def quick_url_status(url: str) -> dict:
             resp = requests.get(url, headers=HEADERS, timeout=5, allow_redirects=True, verify=False)
         xfo = resp.headers.get("X-Frame-Options", "Not Set")
         csp = resp.headers.get("Content-Security-Policy", "Not Set")
-        return {"status_code": resp.status_code, "final_url": resp.url, "x_frame_options": xfo, "csp_frame_ancestors": csp if "frame-ancestors" in csp.lower() else "Not Restricted"}
+        return {
+            "status_code": resp.status_code,
+            "final_url": resp.url,
+            "x_frame_options": xfo,
+            "csp_frame_ancestors": csp if "frame-ancestors" in csp.lower() else "Not Restricted",
+        }
     except Exception as exc:
         return {"status_code": None, "final_url": url, "error": str(exc)}
 
@@ -354,6 +465,7 @@ def inspect_url_details(target_url: str) -> dict:
     start_t = time.time()
     resp = requests.get(target_url, headers=HEADERS, timeout=10, allow_redirects=True, verify=False)
     elapsed_ms = int((time.time() - start_t) * 1000)
+
     raw_html = resp.text or ""
     content_hash = hashlib.sha256(raw_html.encode("utf-8", errors="ignore")).hexdigest()[:16]
     soup = BeautifulSoup(raw_html, "html.parser")
@@ -363,7 +475,11 @@ def inspect_url_details(target_url: str) -> dict:
     for idx, tag in enumerate(soup.find_all("iframe"), start=1):
         raw_src = tag.get("src") or tag.get("data-src") or ""
         resolved_src = urljoin(resp.url, raw_src) if raw_src else None
-        probe = quick_url_status(resolved_src) if resolved_src and resolved_src.startswith(("http://", "https://")) else None
+        probe = (
+            quick_url_status(resolved_src)
+            if resolved_src and resolved_src.startswith(("http://", "https://"))
+            else None
+        )
         iframes.append({
             "index": idx,
             "raw_src": raw_src or "(inline / empty src)",
@@ -374,15 +490,22 @@ def inspect_url_details(target_url: str) -> dict:
             "probe": probe,
         })
 
-    scripts = [urljoin(resp.url, sc["src"]) for sc in soup.find_all("script", src=True)]
-    scripts = list(dict.fromkeys(scripts))
+    scripts = list(dict.fromkeys(urljoin(resp.url, sc["src"]) for sc in soup.find_all("script", src=True)))
 
     downloadable_files = []
     for f_url in scripts:
         fname = urlparse(f_url).path.split("/")[-1] or "script.js"
         downloadable_files.append({"name": fname, "type": "Script (.js)", "url": f_url})
 
-    canvases = [{"id": cv.get("id") or "(no id)", "width": cv.get("width") or "auto", "height": cv.get("height") or "auto"} for cv in soup.find_all("canvas")]
+    canvases = [
+        {
+            "id": cv.get("id") or "(no id)",
+            "width": cv.get("width") or "auto",
+            "height": cv.get("height") or "auto",
+        }
+        for cv in soup.find_all("canvas")
+    ]
+
     links = []
     for a in soup.find_all("a", href=True):
         full_href = urljoin(resp.url, a["href"])
@@ -409,6 +532,9 @@ def inspect_url_details(target_url: str) -> dict:
     }
 
 
+# ==========================================
+# ROUTES
+# ==========================================
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -452,7 +578,14 @@ def api_download():
         resp = requests.get(target, headers=HEADERS, timeout=15, allow_redirects=True, verify=False)
         resp.raise_for_status()
         filename = re.sub(r"[^A-Za-z0-9._-]", "_", urlparse(resp.url).path.split("/")[-1] or "file.txt")
-        return Response(resp.content, status=200, headers={"Content-Type": resp.headers.get("Content-Type", "application/octet-stream"), "Content-Disposition": f'attachment; filename="{filename}"'})
+        return Response(
+            resp.content,
+            status=200,
+            headers={
+                "Content-Type": resp.headers.get("Content-Type", "application/octet-stream"),
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
+        )
     except Exception as exc:
         return jsonify({"error": f"Download fail: {exc}"}), 502
 
