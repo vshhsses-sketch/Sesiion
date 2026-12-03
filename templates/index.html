@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recon, Inspector & Live Vision Game Bot</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    body {
+      background: #090d14;
+      color: #e6edf3;
+      min-height: 100vh;
+      padding: 22px 12px;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      background: #111824;
+      border: 1px solid #223047;
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+    }
+    h1 {
+      font-size: 1.48rem;
+      color: #58a6ff;
+      margin-bottom: 6px;
+    }
+    .subtitle {
+      color: #8b949e;
+      font-size: 0.88rem;
+      margin-bottom: 16px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      border-bottom: 1px solid #223047;
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      padding: 10px 15px;
+      border-radius: 8px;
+      border: 1px solid #2e3d56;
+      background: #0b1019;
+      color: #9fb1c6;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    .tab-btn.active {
+      background: #1f6feb;
+      color: #ffffff;
+      border-color: #388bfd;
+    }
+    .compartment {
+      display: none;
+    }
+    .compartment.active {
+      display: block;
+    }
+    form {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    input[type="text"] {
+      flex: 1;
+      min-width: 220px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      border: 1px solid #2e3d56;
+      background: #090d14;
+      color: #e6edf3;
+      font-size: 0.95rem;
+      outline: none;
+    }
+    input[type="text"]:focus {
+      border-color: #58a6ff;
+    }
+    button.primary {
+      padding: 11px 18px;
+      border: none;
+      border-radius: 8px;
+      background: #238636;
+      color: #fff;
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+    }
+    button.primary:hover {
+      background: #2ea043;
+    }
+    button.secondary {
+      padding: 11px 16px;
+      border: 1px solid #388bfd;
+      border-radius: 8px;
+      background: rgba(31, 111, 235, 0.2);
+      color: #79c0ff;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button.danger {
+      padding: 11px 16px;
+      border: 1px solid #ff7b72;
+      border-radius: 8px;
+      background: rgba(248, 81, 73, 0.2);
+      color: #ff7b72;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .status-bar {
+      font-size: 0.88rem;
+      color: #9fb1c6;
+      margin-bottom: 12px;
+      min-height: 20px;
+    }
+    .error { color: #ff7b72; }
+    .toolbar {
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .controls-left {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex: 1;
+    }
+    .filter-input, select {
+      padding: 8px 12px;
+      border-radius: 7px;
+      border: 1px solid #2e3d56;
+      background: #090d14;
+      color: #e6edf3;
+      font-size: 0.88rem;
+    }
+    .copy-btn, .dl-btn {
+      padding: 7px 12px;
+      border: none;
+      border-radius: 7px;
+      font-size: 0.82rem;
+      background: #1f6feb;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-block;
+    }
+    ul.list-box {
+      list-style: none;
+      border: 1px solid #223047;
+      border-radius: 10px;
+      background: #090d14;
+      max-height: 460px;
+      overflow-y: auto;
+    }
+    li.row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      border-bottom: 1px solid #182232;
+    }
+    li.row:last-child { border-bottom: none; }
+    .domain-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .domain-name {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.9rem;
+      color: #79c0ff;
+      word-break: break-all;
+      text-decoration: none;
+    }
+    .ip-text {
+      font-size: 0.75rem;
+      color: #7d8590;
+      margin-top: 2px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .badge {
+      flex-shrink: 0;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .b-ok { background: rgba(35, 134, 54, 0.2); color: #3fb950; border-color: rgba(63, 185, 80, 0.35); }
+    .b-redirect { background: rgba(88, 166, 255, 0.16); color: #79c0ff; border-color: rgba(88, 166, 255, 0.35); }
+    .b-restricted { background: rgba(210, 153, 34, 0.18); color: #e3b341; border-color: rgba(227, 179, 65, 0.35); }
+    .b-notfound { background: rgba(248, 81, 73, 0.16); color: #ff7b72; border-color: rgba(255, 123, 114, 0.35); }
+    .b-error { background: rgba(188, 76, 198, 0.18); color: #d2a8ff; border-color: rgba(210, 168, 255, 0.35); }
+    .b-dns_only, .b-dead { background: rgba(139, 148, 158, 0.14); color: #9ea7b3; border-color: rgba(139, 148, 158, 0.28); }
+
+    .card {
+      background: #090d14;
+      border: 1px solid #223047;
+      border-radius: 10px;
+      padding: 15px;
+      margin-bottom: 14px;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .card h3 {
+      font-size: 1rem;
+      color: #79c0ff;
+    }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      font-size: 0.86rem;
+    }
+    .kv-item {
+      background: #111824;
+      border: 1px solid #1d293d;
+      border-radius: 8px;
+      padding: 10px;
+      word-break: break-word;
+    }
+    .kv-label {
+      color: #8b949e;
+      font-size: 0.75rem;
+      margin-bottom: 4px;
+    }
+    .iframe-box, .file-row {
+      background: #111824;
+      border: 1px solid #25344d;
+      border-radius: 8px;
+      padding: 11px 12px;
+      margin-bottom: 8px;
+    }
+    .file-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .mono-small {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      color: #c9d1d9;
+      word-break: break-all;
+    }
+    .preview-frame {
+      width: 100%;
+      height: 340px;
+      border: 1px solid #2e3d56;
+      border-radius: 8px;
+      background: #000;
+      margin-top: 10px;
+    }
+    .log-box {
+      max-height: 200px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      background: #06090f;
+      border: 1px solid #1d293d;
+      border-radius: 8px;
+      padding: 10px;
+      line-height: 1.6;
+    }
+    .log-ok { color: #3fb950; }
+    .log-warn { color: #e3b341; }
+    .log-err { color: #ff7b72; }
+    .log-info { color: #79c0ff; }
+
+    /* Bot Viewport */
+    .bot-controls {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .bot-screen-wrap {
+      background: #05070b;
+      border: 1px solid #2b3c57;
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .bot-screen-img {
+      max-width: 100%;
+      border-radius: 8px;
+      border: 1px solid #1e2a3d;
+      display: none;
+      margin: 0 auto;
+    }
+    .tag-pill {
+      display: inline-block;
+      padding: 4px 9px;
+      margin: 3px;
+      border-radius: 6px;
+      background: #162033;
+      border: 1px solid #2b3d5c;
+      font-size: 0.78rem;
+      color: #c9d1d9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Web Recon, URL Inspector & Live Vision Game Bot</h1>
+    <p class="subtitle">1) Subdomains + Status | 2) URL / Iframe Inspector & Live Watch | 3) Real Browser Screenshot + Vision Tap Bot</p>
+
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="subdomainsTab">1. Subdomain Scanner</button>
+      <button type="button" class="tab-btn" data-tab="inspectorTab">2. URL & Iframe Inspector</button>
+      <button type="button" class="tab-btn" data-tab="botTab">3. Live Vision Game Bot</button>
+    </div>
+
+    <!-- COMPARTMENT 1: SUBDOMAIN SCANNER -->
+    <div id="subdomainsTab" class="compartment active">
+      <form id="scanForm">
+        <input type="text" id="domainInput" placeholder="Domain daalo (jaise: example.com)" required />
+        <button type="submit" class="primary" id="scanBtn">Scan & Check</button>
+      </form>
+      <div class="status-bar" id="statusText"></div>
+      <div class="toolbar" id="toolbar">
+        <div class="controls-left">
+          <input type="text" id="filterInput" class="filter-input" placeholder="Domain ya IP search karo..." />
+          <select id="categoryFilter">
+            <option value="all">Sabhi Status</option>
+            <option value="ok">200 Working</option>
+            <option value="redirect">3xx Redirect</option>
+            <option value="notfound">404 Not Found</option>
+            <option value="restricted">403 / 4xx</option>
+            <option value="error">5xx Server Error</option>
+            <option value="dns_only">No HTTP / Timeout</option>
+            <option value="dead">DNS Not Found</option>
+          </select>
+        </div>
+        <button type="button" class="copy-btn" id="copyBtn">Copy Domains</button>
+      </div>
+      <ul class="list-box" id="resultsList"></ul>
+    </div>
+
+    <!-- COMPARTMENT 2: URL & IFRAME INSPECTOR -->
+    <div id="inspectorTab" class="compartment">
+      <form id="inspectForm">
+        <input type="text" id="urlInput" placeholder="Full URL daalo (jaise: https://example.com/game)" required />
+        <button type="submit" class="primary" id="inspectBtn">Inspect URL</button>
+        <button type="button" class="secondary" id="watchBtn">Start Live Watch</button>
+      </form>
+
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:0.86rem;color:#9fb1c6;">
+        <span><strong>Watch Interval:</strong></span>
+        <select id="watchInterval">
+          <option value="3000">Har 3 sec (Fast)</option>
+          <option value="5000" selected>Har 5 sec</option>
+          <option value="10000">Har 10 sec</option>
+        </select>
+        <span id="watchStateText">Watch Mode: OFF</span>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Live Watch & Change Log</h3>
+          <button type="button" class="copy-btn" id="clearLogBtn">Clear Log</button>
+        </div>
+        <div class="log-box" id="watchLog">
+          <div class="log-info">Yahan live monitoring events, halchal/changes aur server down alerts dikhenge.</div>
+        </div>
+      </div>
+
+      <div class="status-bar" id="inspectStatus"></div>
+      <div id="inspectOutput"></div>
+    </div>
+
+    <!-- COMPARTMENT 3: LIVE VISION GAME BOT -->
+    <div id="botTab" class="compartment">
+      <form id="botOpenForm">
+        <input type="text" id="botUrlInput" placeholder="Game ya Iframe URL daalo (jaise: https://example.com/chicken-game)" required />
+        <button type="submit" class="primary" id="botLoadBtn">1. Open in Bot Browser</button>
+      </form>
+
+      <div class="bot-controls">
+        <button type="button" class="secondary" id="botRefreshBtn">2. Capture / Update Screenshot</button>
+        <button type="button" class="primary" id="botPlayBtn">3. Play (Auto Detect & Tap)</button>
+        <button type="button" class="danger" id="botStopBtn">Stop Bot</button>
+      </div>
+
+      <div class="status-bar" id="botStatusText">Bot ready hai. Pehle Game URL open karo.</div>
+
+      <div class="bot-screen-wrap">
+        <div id="botPlaceholder" style="color:#7d8590;padding:30px 10px;font-size:0.9rem;">
+          URL open karne ke baad bot ki live screen yahan dikhegi (green boxes = detected moving targets, yellow circles = detected buttons).
+        </div>
+        <img id="botScreenImg" class="bot-screen-img" alt="Live Bot Screen" />
+      </div>
+
+      <div class="kv-grid">
+        <div class="card">
+          <h3>Bot Stats</h3>
+          <div class="mono-small" id="botStatsBox">
+            Status: Idle<br />
+            Total Taps: 0<br />
+            Detected Moving Targets: 0
+          </div>
+        </div>
+        <div class="card">
+          <h3>Screen Par Detected Texts & Buttons</h3>
+          <div id="botTextsBox" style="color:#8b949e;font-size:0.84rem;">Abhi koi text scan nahi hua.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".compartment").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // --- COMPARTMENT 1: SUBDOMAIN SCANNER ---
+    const form = document.getElementById("scanForm");
+    const domainInput = document.getElementById("domainInput");
+    const scanBtn = document.getElementById("scanBtn");
+    const statusText = document.getElementById("statusText");
+    const toolbar = document.getElementById("toolbar");
+    const filterInput = document.getElementById("filterInput");
+    const categoryFilter = document.getElementById("categoryFilter");
+    const copyBtn = document.getElementById("copyBtn");
+    const resultsList = document.getElementById("resultsList");
+    let allItems = [];
+
+    function getFilteredItems() {
+      const textQ = filterInput.value.trim().toLowerCase();
+      const catQ = categoryFilter.value;
+      return allItems.filter((item) => {
+        const matchesCat = catQ === "all" || item.category === catQ;
+        const matchesText =
+          !textQ ||
+          item.domain.toLowerCase().includes(textQ) ||
+          (item.ip && item.ip.toLowerCase().includes(textQ)) ||
+          item.label.toLowerCase().includes(textQ);
+        return matchesCat && matchesText;
+      });
+    }
+
+    function renderItems() {
+      const items = getFilteredItems();
+      resultsList.innerHTML = "";
+      if (!items.length) {
+        resultsList.innerHTML = `<li class="row"><span style="color:#8b949e;">Koi matching domain nahi mila.</span></li>`;
+        return;
+      }
+      for (const item of items) {
+        const li = document.createElement("li");
+        li.className = "row";
+        const left = document.createElement("div");
+        left.className = "domain-col";
+        if (item.url) {
+          const a = document.createElement("a");
+          a.className = "domain-name";
+          a.href = item.url;
+          a.target = "_blank";
+          a.textContent = item.domain;
+          left.appendChild(a);
+        } else {
+          const span = document.createElement("span");
+          span.className = "domain-name";
+          span.textContent = item.domain;
+          left.appendChild(span);
+        }
+        const ipSpan = document.createElement("span");
+        ipSpan.className = "ip-text";
+        ipSpan.textContent = item.ip ? `IP: ${item.ip}` : "IP: N/A";
+        left.appendChild(ipSpan);
+
+        const badge = document.createElement("span");
+        badge.className = `badge b-${item.category}`;
+        badge.textContent = item.label;
+
+        li.appendChild(left);
+        li.appendChild(badge);
+        resultsList.appendChild(li);
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const raw = domainInput.value.trim();
+      if (!raw) return;
+      scanBtn.disabled = true;
+      statusText.className = "status-bar";
+      statusText.textContent = "Scanning subdomains & live status...";
+      toolbar.style.display = "none";
+      resultsList.innerHTML = "";
+      allItems = [];
+      try {
+        const res = await fetch(`/api/scan?domain=${encodeURIComponent(raw)}`);
+        const data = await res.json();
+        if (!res.ok) {
+          statusText.className = "status-bar error";
+          statusText.textContent = data.error || "Scan failed.";
+          return;
+        }
+        allItems = data.results || [];
+        statusText.textContent = `${data.domain} -> Total: ${data.total} | 200 Working: ${data.live_200} | 404: ${data.not_found_404}`;
+        toolbar.style.display = allItems.length ? "flex" : "none";
+        renderItems();
+      } catch {
+        statusText.className = "status-bar error";
+        statusText.textContent = "Server error.";
+      } finally {
+        scanBtn.disabled = false;
+      }
+    });
+
+    filterInput.addEventListener("input", renderItems);
+    categoryFilter.addEventListener("change", renderItems);
+    copyBtn.addEventListener("click", async () => {
+      const visibleDomains = getFilteredItems().map((x) => x.domain);
+      if (!visibleDomains.length) return;
+      await navigator.clipboard.writeText(visibleDomains.join("\n"));
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => (copyBtn.textContent = "Copy Domains"), 1400);
+    });
+
+    // --- COMPARTMENT 2: INSPECTOR + DOWNLOAD + LIVE WATCH ---
+    const inspectForm = document.getElementById("inspectForm");
+    const urlInput = document.getElementById("urlInput");
+    const inspectBtn = document.getElementById("inspectBtn");
+    const watchBtn = document.getElementById("watchBtn");
+    const watchIntervalSelect = document.getElementById("watchInterval");
+    const watchStateText = document.getElementById("watchStateText");
+    const watchLog = document.getElementById("watchLog");
+    const clearLogBtn = document.getElementById("clearLogBtn");
+    const inspectStatus = document.getElementById("inspectStatus");
+    const inspectOutput = document.getElementById("inspectOutput");
+
+    let watchTimer = null;
+    let isWatching = false;
+    let previousSnapshot = null;
+    let lastInspectedData = null;
+
+    function appendLog(msg, level = "info") {
+      const now = new Date().toLocaleTimeString();
+      const div = document.createElement("div");
+      div.className = `log-${level}`;
+      div.textContent = `[${now}] ${msg}`;
+      watchLog.prepend(div);
+    }
+
+    clearLogBtn.addEventListener("click", () => {
+      watchLog.innerHTML = `<div class="log-info">Log cleared.</div>`;
+    });
+
+    async function runInspect(rawUrl, { silentWatch = false } = {}) {
+      if (!silentWatch) {
+        inspectBtn.disabled = true;
+        inspectStatus.className = "status-bar";
+        inspectStatus.textContent = "Inspecting URL, iframes & downloadable scripts...";
+        inspectOutput.innerHTML = "";
+      }
+      try {
+        const res = await fetch(`/api/inspect?url=${encodeURIComponent(rawUrl)}`);
+        const data = await res.json();
+        if (!res.ok) {
+          const errMsg = data.error || "Inspect failed.";
+          if (silentWatch) {
+            appendLog(`SITE DOWN / ALERT: ${rawUrl} -> ${errMsg}`, "err");
+            previousSnapshot = { alive: false };
+          } else {
+            inspectStatus.className = "status-bar error";
+            inspectStatus.textContent = errMsg;
+          }
+          return;
+        }
+        lastInspectedData = data;
+        const curr = {
+          alive: true,
+          status_code: data.status_code,
+          title: data.title,
+          iframes_count: data.iframes_count,
+          content_hash: data.content_hash,
+        };
+        if (silentWatch) {
+          if (!previousSnapshot) {
+            appendLog(`Baseline: HTTP ${data.status_code} (${data.response_time_ms}ms) | Iframes: ${data.iframes_count}`, "ok");
+          } else if (previousSnapshot.alive === false) {
+            appendLog(`RECOVERY: Site wapas live ho gayi (HTTP ${data.status_code})`, "ok");
+          } else if (
+            previousSnapshot.status_code !== curr.status_code ||
+            previousSnapshot.content_hash !== curr.content_hash ||
+            previousSnapshot.iframes_count !== curr.iframes_count
+          ) {
+            appendLog(`HALCHAL: Status ${previousSnapshot.status_code}->${curr.status_code}, Hash ${previousSnapshot.content_hash}->${curr.content_hash}`, "warn");
+          } else {
+            appendLog(`Live OK: HTTP ${data.status_code} | ${data.response_time_ms}ms`, "ok");
+          }
+        }
+        previousSnapshot = curr;
+        if (!silentWatch) {
+          inspectStatus.textContent = `Done (${data.response_time_ms}ms): ${data.iframes_count} iframe(s), ${data.downloadable_files.length} files/scripts.`;
+          renderInspectorData(data);
+        }
+      } catch {
+        if (silentWatch) {
+          appendLog(`NETWORK ERROR: ${rawUrl} unreachable!`, "err");
+        } else {
+          inspectStatus.className = "status-bar error";
+          inspectStatus.textContent = "Network error.";
+        }
+      } finally {
+        if (!silentWatch) inspectBtn.disabled = false;
+      }
+    }
+
+    function renderInspectorData(data) {
+      let html = `
+        <div class="card">
+          <div class="card-header">
+            <h3>Overview</h3>
+            <button type="button" class="dl-btn" id="downloadJsonBtn">Download JSON</button>
+          </div>
+          <div class="kv-grid">
+            <div class="kv-item"><div class="kv-label">Title</div>${escapeHtml(data.title)}</div>
+            <div class="kv-item"><div class="kv-label">Status</div>${escapeHtml(data.status_code)} (${escapeHtml(data.response_time_ms)} ms)</div>
+            <div class="kv-item"><div class="kv-label">Final URL</div><span class="mono-small">${escapeHtml(data.final_url)}</span></div>
+            <div class="kv-item"><div class="kv-label">X-Frame-Options</div>${escapeHtml(data.x_frame_options)}</div>
+          </div>
+        </div>
+      `;
+
+      html += `<div class="card"><h3>Iframes (${data.iframes_count})</h3>`;
+      data.iframes.forEach((f) => {
+        html += `
+          <div class="iframe-box">
+            <div class="mono-small"><strong>Iframe #${f.index}:</strong> ${escapeHtml(f.resolved_url || f.raw_src)}</div>
+            ${
+              f.resolved_url
+                ? `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+                    <a class="dl-btn" href="/api/download?url=${encodeURIComponent(f.resolved_url)}">Download Frame</a>
+                    <button type="button" class="copy-btn" onclick="sendToBot('${escapeHtml(f.resolved_url)}')">Open in Game Bot</button>
+                   </div>`
+                : ""
+            }
+          </div>
+        `;
+      });
+      if (!data.iframes.length) html += `<div style="color:#8b949e;font-size:0.86rem;">Koi iframe nahi mila.</div>`;
+      html += `</div>`;
+
+      html += `<div class="card"><h3>Downloadable Files & Scripts (${data.downloadable_files.length})</h3>`;
+      data.downloadable_files.forEach((file) => {
+        html += `
+          <div class="file-row">
+            <div class="domain-col">
+              <span class="domain-name">${escapeHtml(file.name)} (${escapeHtml(file.type)})</span>
+              <span class="ip-text">${escapeHtml(file.url)}</span>
+            </div>
+            <a class="dl-btn" href="/api/download?url=${encodeURIComponent(file.url)}">Download</a>
+          </div>
+        `;
+      });
+      html += `</div>`;
+      inspectOutput.innerHTML = html;
+
+      document.getElementById("downloadJsonBtn")?.addEventListener("click", () => {
+        const blob = new Blob([JSON.stringify(lastInspectedData, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "inspect_report.json";
+        a.click();
+      });
+    }
+
+    function sendToBot(url) {
+      document.querySelector('[data-tab="botTab"]').click();
+      document.getElementById("botUrlInput").value = url;
+      document.getElementById("botOpenForm").dispatchEvent(new Event("submit"));
+    }
+
+    inspectForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      previousSnapshot = null;
+      await runInspect(urlInput.value.trim(), { silentWatch: false });
+    });
+
+    watchBtn.addEventListener("click", async () => {
+      if (isWatching) {
+        isWatching = false;
+        clearInterval(watchTimer);
+        watchBtn.textContent = "Start Live Watch";
+        watchStateText.textContent = "Watch Mode: OFF";
+        appendLog("Live Watch stopped.", "info");
+        return;
+      }
+      const rawUrl = urlInput.value.trim();
+      if (!rawUrl) return alert("Pehle URL daalo.");
+      isWatching = true;
+      previousSnapshot = null;
+      watchBtn.textContent = "Stop Live Watch";
+      const ms = Number(watchIntervalSelect.value) || 5000;
+      watchStateText.textContent = `Watch Mode: ON (${rawUrl})`;
+      appendLog(`Live Watch started: ${rawUrl}`, "info");
+      await runInspect(rawUrl, { silentWatch: true });
+      watchTimer = setInterval(() => {
+        if (isWatching) runInspect(urlInput.value.trim(), { silentWatch: true });
+      }, ms);
+    });
+
+    // --- COMPARTMENT 3: LIVE VISION GAME BOT ---
+    const botOpenForm = document.getElementById("botOpenForm");
+    const botUrlInput = document.getElementById("botUrlInput");
+    const botLoadBtn = document.getElementById("botLoadBtn");
+    const botRefreshBtn = document.getElementById("botRefreshBtn");
+    const botPlayBtn = document.getElementById("botPlayBtn");
+    const botStopBtn = document.getElementById("botStopBtn");
+    const botStatusText = document.getElementById("botStatusText");
+    const botScreenImg = document.getElementById("botScreenImg");
+    const botPlaceholder = document.getElementById("botPlaceholder");
+    const botStatsBox = document.getElementById("botStatsBox");
+    const botTextsBox = document.getElementById("botTextsBox");
+
+    let botPollTimer = null;
+
+    function updateBotUI(state) {
+      botStatusText.className = "status-bar";
+      botStatusText.textContent = state.status || "";
+
+      if (state.screenshot_b64) {
+        botPlaceholder.style.display = "none";
+        botScreenImg.style.display = "block";
+        botScreenImg.src = `data:image/png;base64,${state.screenshot_b64}`;
+      }
+
+      botStatsBox.innerHTML = `
+        URL: ${escapeHtml(state.url || "None")}<br />
+        Auto-Play: ${state.auto_playing ? "RUNNING" : "STOPPED"}<br />
+        Total Taps: ${state.clicks_count ?? 0}<br />
+        Moving Targets Seen: ${state.targets_count ?? 0}
+      `;
+
+      if (state.texts && state.texts.length) {
+        botTextsBox.innerHTML = state.texts
+          .map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`)
+          .join("");
+      } else {
+        botTextsBox.innerHTML = `<span style="color:#8b949e;">Koi readable text nahi mila (pure canvas graphics ho sakti hai).</span>`;
+      }
+    }
+
+    botOpenForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = botUrlInput.value.trim();
+      if (!url) return;
+
+      botLoadBtn.disabled = true;
+      botStatusText.className = "status-bar";
+      botStatusText.textContent = "Headless browser mein URL open ho raha hai...";
+
+      try {
+        const res = await fetch("/api/bot/open", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          botStatusText.className = "status-bar error";
+          botStatusText.textContent = data.error || "URL open nahi ho paya.";
+          return;
+        }
+        updateBotUI(data);
+      } catch {
+        botStatusText.className = "status-bar error";
+        botStatusText.textContent = "Server error.";
+      } finally {
+        botLoadBtn.disabled = false;
+      }
+    });
+
+    botRefreshBtn.addEventListener("click", async () => {
+      botRefreshBtn.disabled = true;
+      try {
+        const res = await fetch("/api/bot/screenshot");
+        const data = await res.json();
+        if (!res.ok) {
+          botStatusText.className = "status-bar error";
+          botStatusText.textContent = data.error || "Screenshot update fail.";
+          return;
+        }
+        updateBotUI(data);
+      } finally {
+        botRefreshBtn.disabled = false;
+      }
+    });
+
+    botPlayBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/bot/play", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        botStatusText.className = "status-bar error";
+        botStatusText.textContent = data.error || "Bot start nahi ho paya.";
+        return;
+      }
+      updateBotUI(data);
+
+      if (botPollTimer) clearInterval(botPollTimer);
+      botPollTimer = setInterval(async () => {
+        const stRes = await fetch("/api/bot/state");
+        if (stRes.ok) {
+          const stData = await stRes.json();
+          updateBotUI(stData);
+          if (!stData.auto_playing) {
+            clearInterval(botPollTimer);
+            botPollTimer = null;
+          }
+        }
+      }, 600);
+    });
+
+    botStopBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/bot/stop", { method: "POST" });
+      const data = await res.json();
+      if (botPollTimer) {
+        clearInterval(botPollTimer);
+        botPollTimer = null;
+      }
+      updateBotUI(data);
+    });
+  </script>
+</body>
+</html>
